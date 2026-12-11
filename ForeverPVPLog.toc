@@ -1,0 +1,21 @@
+## Interface: 16001
+## Title: ForeverPVPLog
+## Notes: Keeps every PvP encounter forever: open-world fights and battlegrounds, in two separate lists.
+## Author: ChrisMiho
+## Version: @project-version@
+## X-Website: https://github.com/ChrisMiho/ForeverPVPLog
+## X-License: GPL-3.0
+## SavedVariables: ForeverPVPLogDB
+## IconTexture: Interface\Icons\INV_Sword_27
+## AddonCompartmentFunc: ForeverPVPLog_OnAddonCompartmentClick
+## Category: Combat
+
+src\Util.lua
+src\Log.lua
+src\Store.lua
+src\Recap.lua
+src\Meter.lua
+src\World.lua
+src\Battleground.lua
+src\UI.lua
+src\Init.lua

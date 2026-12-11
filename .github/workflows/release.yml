@@ -1,0 +1,40 @@
+name: Release
+
+# Runs when a version tag such as v0.1.0 is pushed. The packager stamps the
+# version into the .toc, builds the zip and attaches it to a GitHub release
+# (a pre-release when the tag has "alpha" or "beta" in its name). The cycle is
+# in the /release skill (.claude/skills/release/SKILL.md).
+#
+# GitHub only: the addon has no CurseForge project. The packager uploads there
+# only when it is given both a CF_API_KEY and an X-Curse-Project-ID in the
+# .toc; this workflow passes no key. Before adding one, copy the alpha/beta
+# split from SoulDex's release.yml so an unplayed alpha can never reach
+# CurseForge.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history, for the changelog
+
+      # The zip is always ForeverPVPLog-v<version>-forever.zip; scripts/build.sh
+      # uses the same name.
+      - name: Package and publish to GitHub
+        uses: BigWigsMods/packager@v2.6.1
+        with:
+          args: -n "{package-name}-{project-version}-forever:{package-name}-{project-version}-forever.zip"
+        env:
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

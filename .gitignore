@@ -1,0 +1,25 @@
+# Libraries, if any are ever added, are fetched from .pkgmeta, never committed
+/Libs/
+
+# Build output (scripts/build.sh), packager and secrets
+/.release/
+/releases/
+.env
+
+# Build and test leftovers
+*.zip
+luacov.*.out
+
+# Lua toolchains installed into the workspace by CI
+/.lua/
+/.luarocks/
+
+# Local tooling state
+/.superpowers/
+.DS_Store
+Thumbs.db
+
+# Personal Claude Code files (shared ones live in .claude/ and CLAUDE.md)
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
