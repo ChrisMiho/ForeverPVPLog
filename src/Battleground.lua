@@ -216,7 +216,7 @@ local function Close(m, complete)
 	end
 	ns.db.active = nil
 	ns.Store.AddBG(m)
-	if ns.db.announce then
+	if ns.Settings.Get("announceBG") then
 		ns.Print(string.format("Battleground logged: %s, %s", m.name or "?", RESULT_TEXT[m.result]))
 	end
 end

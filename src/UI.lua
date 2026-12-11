@@ -4,6 +4,17 @@ local _, ns = ...
 -- first, with a search box and a detail pane for the selected entry. Built on
 -- the first open; it redraws itself whenever a new entry is logged, so nothing
 -- needs a /reload.
+--
+-- The window is dragged by its title bar and resized from the bottom right
+-- corner. The list keeps its width (its columns are fixed) and gains or loses
+-- rows with the height; the detail pane takes whatever width is left. Where it
+-- sits and how big it is are saved (db.point, db.size).
+--
+-- "Options" in the title bar covers the lists with one control per row of
+-- Settings.List() (Settings.lua). The controls are drawn here from plain
+-- textures instead of registering with the game's own Settings panel: that
+-- panel is Blizzard's protected UI, and an addon that reaches into it gets its
+-- later actions blocked, the same trap as the StaticPopup note further down.
 
 local UI = {}
 ns.UI = UI
@@ -15,14 +26,15 @@ local PALETTE = {
 	Alliance = { title = { 0.114, 0.302, 0.690 }, border = { 0.208, 0.408, 0.808 } },
 	Horde = { title = { 0.490, 0.110, 0.110 }, border = { 0.651, 0.200, 0.200 } },
 }
-local BG_COLOR = { 0.06, 0.06, 0.08, 0.94 }
+local BG_COLOR = { 0.06, 0.06, 0.08 }
 
 local L = {
-	width = 900, height = 520,
 	title = 26, pad = 10,
 	listWidth = 556,
-	rowHeight = 20, rows = 19,
+	rowHeight = 20,
 	top = 26 + 10 + 24 + 8 + 20, -- title, pad, tab bar, gap, summary line
+	bottom = 24, -- under the list: the hint line
+	grip = 14,
 }
 
 local RESULT = {
@@ -97,7 +109,7 @@ local TABS = {
 local MAX_COLUMNS = 9
 
 local window -- the built parts; nil until the first open
-local state = { tab = "world", offset = 0, search = "", selected = {}, shown = {} }
+local state = { tab = "world", offset = 0, rows = 1, search = "", selected = {}, shown = {} }
 
 --------------------------------------------------------------------------
 -- What is listed
@@ -356,10 +368,14 @@ local function Tint()
 	return PALETTE[UnitFactionGroup("player")] or PALETTE.Alliance
 end
 
-local function SavePosition(frame)
+-- Where the window sits and, once it has been resized, how big it is.
+local function SavePosition(frame, sized)
 	local point, _, relativePoint, x, y = frame:GetPoint(1)
 	if point then
 		ns.db.point = { point = point, relativePoint = relativePoint, x = x, y = y }
+	end
+	if sized then
+		ns.db.size = ns.Settings.Size({ w = frame:GetWidth(), h = frame:GetHeight() })
 	end
 end
 
@@ -379,7 +395,9 @@ local function BuildTitle(frame, tint)
 	bar:EnableMouse(true)
 	bar:RegisterForDrag("LeftButton")
 	bar:SetScript("OnDragStart", function()
-		frame:StartMoving()
+		if not ns.Settings.Get("lock") then
+			frame:StartMoving()
+		end
 	end)
 	bar:SetScript("OnDragStop", function()
 		frame:StopMovingOrSizing()
@@ -396,6 +414,20 @@ local function BuildTitle(frame, tint)
 	close:SetSize(L.title, L.title)
 	close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
 	close:SetFrameLevel(bar:GetFrameLevel() + 1)
+
+	local options = CreateFrame("Button", nil, frame)
+	options:SetSize(70, L.title)
+	options:SetPoint("RIGHT", close, "LEFT", -2, 0)
+	options:SetFrameLevel(bar:GetFrameLevel() + 1)
+	options.text = options:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	options.text:SetPoint("CENTER")
+	local hl = options:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.12)
+	options:SetScript("OnClick", function()
+		UI.ShowOptions(not UI.OptionsShown())
+	end)
+	return options
 end
 
 local function BuildTabs(frame, tint)
@@ -445,10 +477,40 @@ local function BuildSearch(frame)
 	return box
 end
 
+local function NewRow(list, r, tint)
+	local row = CreateFrame("Button", nil, list)
+	row:SetHeight(L.rowHeight)
+	row:SetPoint("TOPLEFT", list, "TOPLEFT", 4, -(4 + r * L.rowHeight))
+	row:SetPoint("TOPRIGHT", list, "TOPRIGHT", -16, -(4 + r * L.rowHeight))
+	local hl = row:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.08)
+	row.pick = row:CreateTexture(nil, "BACKGROUND")
+	row.pick:SetAllPoints()
+	row.pick:SetColorTexture(tint.border[1], tint.border[2], tint.border[3], 0.35)
+	row.pick:Hide()
+	row.cells = {}
+	for i = 1, MAX_COLUMNS do
+		local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fs:SetHeight(L.rowHeight)
+		fs:SetWordWrap(false)
+		row.cells[i] = fs
+	end
+	row:SetScript("OnClick", function(self)
+		if self.rec then
+			state.selected[state.tab] = self.rec
+			UI.Refresh()
+		end
+	end)
+	row:Hide()
+	return row
+end
+
 local function BuildList(frame, tint)
 	local list = Panel(frame, tint)
 	list:SetPoint("TOPLEFT", frame, "TOPLEFT", L.pad, -L.top)
-	list:SetSize(L.listWidth, L.rowHeight * (L.rows + 1) + 8)
+	list:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", L.pad, L.bottom)
+	list:SetWidth(L.listWidth)
 	list:EnableMouseWheel(true)
 	list:SetScript("OnMouseWheel", function(_, delta)
 		UI.Scroll(-delta * 3)
@@ -461,34 +523,8 @@ local function BuildList(frame, tint)
 		headers[i] = fs
 	end
 
+	-- Rows are made by EnsureRows, as many as the window's height shows.
 	local rows = {}
-	for r = 1, L.rows do
-		local row = CreateFrame("Button", nil, list)
-		row:SetHeight(L.rowHeight)
-		row:SetPoint("TOPLEFT", list, "TOPLEFT", 4, -(4 + r * L.rowHeight))
-		row:SetPoint("TOPRIGHT", list, "TOPRIGHT", -16, -(4 + r * L.rowHeight))
-		local hl = row:CreateTexture(nil, "HIGHLIGHT")
-		hl:SetAllPoints()
-		hl:SetColorTexture(1, 1, 1, 0.08)
-		row.pick = row:CreateTexture(nil, "BACKGROUND")
-		row.pick:SetAllPoints()
-		row.pick:SetColorTexture(tint.border[1], tint.border[2], tint.border[3], 0.35)
-		row.pick:Hide()
-		row.cells = {}
-		for i = 1, MAX_COLUMNS do
-			local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-			fs:SetHeight(L.rowHeight)
-			fs:SetWordWrap(false)
-			row.cells[i] = fs
-		end
-		row:SetScript("OnClick", function(self)
-			if self.rec then
-				state.selected[state.tab] = self.rec
-				UI.Refresh()
-			end
-		end)
-		rows[r] = row
-	end
 
 	local bar = CreateFrame("Slider", nil, list)
 	bar:SetOrientation("VERTICAL")
@@ -524,17 +560,15 @@ local function BuildDetail(frame, tint, listFrame)
 	local panel = Panel(frame, tint)
 	panel:SetPoint("TOPLEFT", listFrame, "TOPRIGHT", 8, 0)
 	panel:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -L.pad, L.pad + 28)
-	local width = L.width - L.listWidth - 2 * L.pad - 8
 
 	local scroll = CreateFrame("ScrollFrame", nil, panel)
 	scroll:SetPoint("TOPLEFT", panel, "TOPLEFT", 8, -8)
 	scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -8, 8)
 	local child = CreateFrame("Frame", nil, scroll)
-	child:SetSize(width - 16, 10)
+	child:SetSize(10, 10) -- Relayout gives both their width
 	scroll:SetScrollChild(child)
 	local text = child:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	text:SetPoint("TOPLEFT", child, "TOPLEFT", 0, 0)
-	text:SetWidth(width - 16)
 	text:SetJustifyH("LEFT")
 	text:SetJustifyV("TOP")
 	text:SetSpacing(3)
@@ -547,7 +581,7 @@ local function BuildDetail(frame, tint, listFrame)
 
 	local delete = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	delete:SetSize(130, 22)
-	delete:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -L.pad, L.pad)
+	delete:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -(L.pad + L.grip), L.pad)
 	delete:SetText("Delete entry")
 	-- Two clicks instead of a game popup: the game's StaticPopup tables are
 	-- shared with Blizzard's own protected dialogs, and an addon touching them
@@ -583,18 +617,125 @@ local function BuildDetail(frame, tint, listFrame)
 	return { scroll = scroll, child = child, text = text, delete = delete }
 end
 
-local function Build()
-	local tint = Tint()
-	local frame = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
-	frame:SetSize(L.width, L.height)
-	frame:SetFrameStrata("HIGH")
-	frame:SetMovable(true)
-	frame:SetClampedToScreen(true)
-	frame:EnableMouse(true)
-	frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-	frame:SetBackdropColor(unpack(BG_COLOR))
-	frame:SetBackdropBorderColor(unpack(tint.border))
-	frame:Hide()
+--------------------------------------------------------------------------
+-- The Options panel
+--------------------------------------------------------------------------
+
+local function Checkbox(parent, def, tint)
+	local row = CreateFrame("Button", nil, parent)
+	row:SetHeight(22)
+	local box = row:CreateTexture(nil, "BORDER")
+	box:SetSize(16, 16)
+	box:SetPoint("LEFT", row, "LEFT", 0, 0)
+	box:SetColorTexture(tint.border[1], tint.border[2], tint.border[3], 1)
+	local inner = row:CreateTexture(nil, "ARTWORK")
+	inner:SetPoint("TOPLEFT", box, "TOPLEFT", 1, -1)
+	inner:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -1, 1)
+	inner:SetColorTexture(0, 0, 0, 1)
+	local check = row:CreateTexture(nil, "OVERLAY")
+	check:SetSize(22, 22)
+	check:SetPoint("CENTER", box, "CENTER", 0, 0)
+	check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+	local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	text:SetPoint("LEFT", box, "RIGHT", 8, 0)
+	text:SetPoint("RIGHT", row, "RIGHT", 0, 0)
+	text:SetJustifyH("LEFT")
+	text:SetWordWrap(false)
+	text:SetText(def.label .. (def.note and ("   " .. GREY .. def.note .. "|r") or ""))
+	local hl = row:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints()
+	hl:SetColorTexture(1, 1, 1, 0.06)
+	row:SetScript("OnClick", function()
+		ns.Settings.Toggle(def.key)
+	end)
+	row.Update = function()
+		check:SetShown(ns.Settings.Get(def.key) == true)
+	end
+	return row
+end
+
+local function Stepper(parent, def)
+	local row = CreateFrame("Frame", nil, parent)
+	row:SetHeight(22)
+	local function Arrow(label, direction, x)
+		local button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+		button:SetSize(24, 20)
+		button:SetPoint("LEFT", row, "LEFT", x, 0)
+		button:SetText(label)
+		button:SetScript("OnClick", function()
+			ns.Settings.Step(def.key, direction)
+		end)
+		return button
+	end
+	local less = Arrow("-", -1, 0)
+	local value = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	value:SetPoint("LEFT", less, "RIGHT", 0, 0)
+	value:SetWidth(52)
+	value:SetJustifyH("CENTER")
+	local more = Arrow("+", 1, 24 + 52)
+	local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	text:SetPoint("LEFT", more, "RIGHT", 10, 0)
+	text:SetText(def.label)
+	row.Update = function()
+		local now = ns.Settings.Get(def.key)
+		value:SetText(string.format("%d%%", math.floor(now * 100 + 0.5)))
+		less:SetEnabled(now > def.min + def.step / 2)
+		more:SetEnabled(now < def.max - def.step / 2)
+	end
+	return row
+end
+
+local function BuildOptions(frame, tint)
+	local panel = CreateFrame("Frame", nil, frame)
+	panel:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -(L.title + 1))
+	panel:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
+	panel:SetFrameLevel(frame:GetFrameLevel() + 10) -- over the lists and their rows
+	panel:EnableMouse(true)
+	panel:EnableMouseWheel(true)
+	panel:SetScript("OnMouseWheel", function() end) -- keep the wheel off the list underneath
+	local bg = panel:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints()
+	bg:SetColorTexture(BG_COLOR[1], BG_COLOR[2], BG_COLOR[3], 1)
+
+	local controls = {}
+	local y = -L.pad
+	local section
+	for _, def in ipairs(ns.Settings.List()) do
+		if def.section ~= section then
+			section = def.section
+			y = y - (#controls > 0 and 8 or 0)
+			local header = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+			header:SetPoint("TOPLEFT", panel, "TOPLEFT", L.pad + 2, y)
+			header:SetText(section)
+			y = y - 22
+		end
+		local control = def.min and Stepper(panel, def) or Checkbox(panel, def, tint)
+		control:SetPoint("TOPLEFT", panel, "TOPLEFT", L.pad + 10, y)
+		control:SetPoint("RIGHT", panel, "RIGHT", -L.pad, 0)
+		controls[#controls + 1] = control
+		y = y - 24
+	end
+
+	local reset = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+	reset:SetSize(210, 22)
+	reset:SetPoint("TOPLEFT", panel, "TOPLEFT", L.pad + 10, y - 6)
+	reset:SetText("Reset position and size")
+	reset:SetScript("OnClick", function()
+		UI.ResetWindow()
+	end)
+
+	panel:Hide()
+	return { frame = panel, controls = controls }
+end
+
+--------------------------------------------------------------------------
+-- Size, place and look
+--------------------------------------------------------------------------
+
+local function Place(frame)
+	local W = ns.Settings.WINDOW
+	local size = ns.db.size
+	frame:SetSize(size and size.w or W.width, size and size.h or W.height)
 	frame:ClearAllPoints()
 	local p = ns.db.point
 	if p then
@@ -602,9 +743,97 @@ local function Build()
 	else
 		frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 	end
-	tinsert(UISpecialFrames, FRAME_NAME)
+end
 
-	BuildTitle(frame, tint)
+-- Rows for the list's height, and the detail text as wide as its pane.
+local function Relayout()
+	local frame, list, detail = window.frame, window.list, window.detail
+	local listHeight = frame:GetHeight() - L.top - L.bottom
+	state.rows = math.max(1, math.floor((listHeight - 8) / L.rowHeight) - 1)
+	for r = #list.rows + 1, state.rows do
+		list.rows[r] = NewRow(list.frame, r, window.tint)
+		window.laidOut = nil -- the new rows need their columns placed
+	end
+	local width = math.max(60, frame:GetWidth() - L.listWidth - 2 * L.pad - 8 - 16)
+	detail.child:SetWidth(width)
+	detail.text:SetWidth(width)
+end
+
+local function SetEscape(on)
+	for i = #UISpecialFrames, 1, -1 do
+		if UISpecialFrames[i] == FRAME_NAME then
+			if on then
+				return
+			end
+			table.remove(UISpecialFrames, i)
+		end
+	end
+	if on then
+		tinsert(UISpecialFrames, FRAME_NAME)
+	end
+end
+
+-- Everything the settings decide about the window.
+local function ApplySettings()
+	local frame = window.frame
+	frame:SetScale(ns.Settings.Get("scale"))
+	frame:SetBackdropColor(BG_COLOR[1], BG_COLOR[2], BG_COLOR[3], ns.Settings.Get("alpha"))
+	window.grip:SetShown(not ns.Settings.Get("lock"))
+	SetEscape(ns.Settings.Get("escape"))
+	for _, control in ipairs(window.options.controls) do
+		control.Update()
+	end
+end
+
+local function BuildGrip(frame)
+	local grip = CreateFrame("Button", nil, frame)
+	grip:SetSize(L.grip, L.grip)
+	grip:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
+	grip:SetFrameLevel(frame:GetFrameLevel() + 20) -- over the Options panel too
+	grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+	grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+	grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+	grip:SetScript("OnMouseDown", function(_, button)
+		if button == "LeftButton" and not ns.Settings.Get("lock") then
+			frame.sizing = true
+			frame:StartSizing("BOTTOMRIGHT")
+		end
+	end)
+	local function Stop()
+		if frame.sizing then
+			frame.sizing = nil
+			frame:StopMovingOrSizing()
+			frame:SetUserPlaced(false)
+			SavePosition(frame, true)
+		end
+	end
+	grip:SetScript("OnMouseUp", Stop)
+	grip:SetScript("OnHide", Stop)
+	return grip
+end
+
+local function Build()
+	local tint = Tint()
+	local W = ns.Settings.WINDOW
+	local frame = CreateFrame("Frame", FRAME_NAME, UIParent, "BackdropTemplate")
+	frame:SetFrameStrata("HIGH")
+	frame:SetMovable(true)
+	frame:SetResizable(true)
+	-- Older clients name the limits differently; this one may have either.
+	if frame.SetResizeBounds then
+		frame:SetResizeBounds(W.minWidth, W.minHeight, W.maxWidth, W.maxHeight)
+	elseif frame.SetMinResize then
+		frame:SetMinResize(W.minWidth, W.minHeight)
+		frame:SetMaxResize(W.maxWidth, W.maxHeight)
+	end
+	frame:SetClampedToScreen(true)
+	frame:EnableMouse(true)
+	frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
+	frame:SetBackdropBorderColor(unpack(tint.border))
+	frame:Hide()
+	Place(frame)
+
+	local optionsButton = BuildTitle(frame, tint)
 	local tabs = BuildTabs(frame, tint)
 	local search = BuildSearch(frame)
 	local summary = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -613,7 +842,19 @@ local function Build()
 	local list = BuildList(frame, tint)
 	local detail = BuildDetail(frame, tint, list.frame)
 
-	window = { frame = frame, tabs = tabs, search = search, summary = summary, list = list, detail = detail, tint = tint }
+	window = {
+		frame = frame, tabs = tabs, search = search, summary = summary, list = list, detail = detail, tint = tint,
+		optionsButton = optionsButton,
+		options = BuildOptions(frame, tint),
+		grip = BuildGrip(frame),
+	}
+	optionsButton.text:SetText("Options")
+	Relayout()
+	ApplySettings()
+	frame:SetScript("OnSizeChanged", function()
+		Relayout()
+		UI.Refresh()
+	end)
 end
 
 --------------------------------------------------------------------------
@@ -667,7 +908,7 @@ function UI.Refresh()
 	end
 
 	local shown = Collect()
-	local maxOffset = math.max(0, #shown - L.rows)
+	local maxOffset = math.max(0, #shown - state.rows)
 	state.offset = math.min(math.max(0, state.offset), maxOffset)
 	window.summary:SetText(Summary(shown))
 
@@ -678,7 +919,7 @@ function UI.Refresh()
 		LayoutColumns(columns)
 	end
 	for r, row in ipairs(window.list.rows) do
-		local rec = shown[state.offset + r]
+		local rec = r <= state.rows and shown[state.offset + r] or nil
 		row.rec = rec
 		if rec then
 			for i, col in ipairs(columns) do
@@ -760,6 +1001,7 @@ function UI.Show(tab)
 	if tab and TABS[tab] then
 		state.tab = tab
 		state.offset = 0
+		UI.ShowOptions(false) -- asked for a list: show it
 	end
 	window.frame:Show()
 	UI.Refresh()
@@ -777,6 +1019,42 @@ function UI.Toggle()
 	end
 end
 
+function UI.OptionsShown()
+	return window ~= nil and window.options.frame:IsShown() == true
+end
+
+-- Shows the Options panel over the lists (opening the window if need be), or
+-- puts the lists back.
+function UI.ShowOptions(on)
+	if on then
+		UI.Show()
+	end
+	if not window then
+		return
+	end
+	window.options.frame:SetShown(on == true)
+	window.optionsButton.text:SetText(on and "Back to log" or "Options")
+end
+
+-- Back to the middle of the screen at the first size and scale, unlocked.
+function UI.ResetWindow()
+	if not ns.db then
+		return
+	end
+	ns.db.point, ns.db.size = nil, nil
+	if window then
+		Place(window.frame)
+	end
+	ns.Settings.Set("scale", 1)
+	ns.Settings.Set("lock", false)
+end
+
 ns.Store.OnChange(function()
 	UI.Refresh()
+end)
+
+ns.Settings.OnChange(function()
+	if window then
+		ApplySettings()
+	end
 end)
