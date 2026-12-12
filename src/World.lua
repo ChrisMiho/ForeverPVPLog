@@ -152,7 +152,7 @@ end
 local RESULT_TEXT = { win = "Win", loss = "Loss", trade = "Trade", draw = "No kill" }
 
 local function Announce(rec)
-	if not ns.db.announce then
+	if not ns.Settings.Get("announceWorld") then
 		return
 	end
 	local names = {}

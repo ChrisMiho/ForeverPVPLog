@@ -13,6 +13,7 @@
 src\Util.lua
 src\Log.lua
 src\Store.lua
+src\Settings.lua
 src\Recap.lua
 src\Meter.lua
 src\World.lua

@@ -4,8 +4,11 @@ local COMMANDS = {
 	{ "/pvplog", "open or close the log" },
 	{ "/pvplog world", "open the open-world list" },
 	{ "/pvplog bg", "open the battleground list" },
+	{ "/pvplog options", "open the options: chat lines, debug mode, window size and lock" },
 	{ "/pvplog stats", "print your totals in chat" },
 	{ "/pvplog announce", "turn the chat line for each new entry on or off" },
+	{ "/pvplog lock", "lock or unlock the window's position and size" },
+	{ "/pvplog reset", "put the window back in the middle at its first size" },
 	{
 		"/pvplog debug",
 		"turn debug mode on or off: tracking notes in chat, and a saved log of blocked actions and errors",
@@ -51,9 +54,19 @@ SlashCmdList.FOREVERPVPLOG = function(text)
 		ns.UI.Show("bg")
 	elseif cmd == "stats" then
 		Stats()
+	elseif cmd == "options" or cmd == "config" or cmd == "settings" then
+		ns.UI.ShowOptions(true)
 	elseif cmd == "announce" then
-		ns.db.announce = not ns.db.announce
-		ns.Print("chat line for new entries: " .. (ns.db.announce and "on" or "off"))
+		-- One switch for both kinds of entry; the Options panel has one each.
+		local on = not (ns.Settings.Get("announceWorld") or ns.Settings.Get("announceBG"))
+		ns.Settings.Set("announceWorld", on)
+		ns.Settings.Set("announceBG", on)
+		ns.Print("chat line for new entries: " .. (on and "on" or "off"))
+	elseif cmd == "lock" then
+		ns.Print("window " .. (ns.Settings.Toggle("lock") and "locked." or "unlocked."))
+	elseif cmd == "reset" then
+		ns.UI.ResetWindow()
+		ns.Print("window put back in the middle at its first size.")
 	elseif cmd == "log clear" then
 		ns.LogClear()
 		ns.Print("debug log emptied.")
@@ -70,14 +83,7 @@ SlashCmdList.FOREVERPVPLOG = function(text)
 			end
 		end
 	elseif cmd == "debug" then
-		ns.db.debug = not ns.db.debug or nil
-		-- The log exists only while debug mode is on; off deletes it.
-		ns.db.log = ns.db.debug and {} or nil
-		ns.Print(ns.db.debug and "debug mode on: tracking notes in chat, problems saved to /pvplog log."
-			or "debug mode off: the debug log was deleted and nothing more is saved.")
-		if ns.db.debug and ns.missingEvents then
-			ns.Print("events this client does not have: " .. table.concat(ns.missingEvents, ", "))
-		end
+		ns.Settings.Toggle("debug") -- says what changed itself (Settings.lua)
 	else
 		for _, entry in ipairs(COMMANDS) do
 			ns.Print(entry[1] .. " - " .. entry[2])
@@ -109,8 +115,10 @@ ns.On("PLAYER_LOGIN", function()
 	end
 	ns.ReadMe()
 	local version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata(addonName, "Version") or ""
-	ns.Print(string.format("%s loaded: %d world fights, %d battlegrounds. Type /pvplog.",
-		version, #ns.db.world, #ns.db.bgs))
+	if ns.Settings.Get("login") then
+		ns.Print(string.format("%s loaded: %d world fights, %d battlegrounds. Type /pvplog.",
+			version, #ns.db.world, #ns.db.bgs))
+	end
 	-- Problems from the last session that nobody has looked at yet.
 	local problems = 0
 	for _, line in ipairs(ns.db.log or {}) do

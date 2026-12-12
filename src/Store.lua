@@ -26,6 +26,10 @@ local _, ns = ...
 --     board[i]      n, s side, c class token, r race, kb, hk, d, dmg, heal, h
 --
 --   db.active    the battleground match being played (kept through /reload)
+--   db.settings  the player's settings, one value per key (Settings.lua)
+--   db.point     where the window was dragged to; db.size  { w, h } it was
+--                resized to. Both absent until the player moves or resizes it.
+--   db.debug     true while debug mode is on; db.log exists only then (Log.lua)
 
 local Store = {}
 ns.Store = Store
@@ -50,9 +54,7 @@ function Store.Load(saved)
 	if type(db.bgs) ~= "table" then
 		db.bgs = {}
 	end
-	if type(db.announce) ~= "boolean" then
-		db.announce = true
-	end
+	ns.Settings.Load(db) -- db.settings and db.size
 	if not IsValidPoint(db.point) then
 		db.point = nil
 	end

@@ -16,13 +16,23 @@ Entries are saved account-wide in `ForeverPVPLogDB` and are never pruned.
 | `/pvplog` (or `/fpl`) | Open or close the log |
 | `/pvplog world` | Open the open-world list |
 | `/pvplog bg` | Open the battleground list |
+| `/pvplog options` | Open the options: chat lines, debug mode, window size and lock |
 | `/pvplog stats` | Print your totals in chat |
 | `/pvplog announce` | Turn the chat line for each new entry on or off |
-| `/pvplog debug` | Turn tracking notes in chat on or off |
+| `/pvplog lock` | Lock or unlock the window's position and size |
+| `/pvplog reset` | Put the window back in the middle at its first size |
+| `/pvplog debug` | Turn debug mode on or off: tracking notes in chat, and a saved log of blocked actions and errors |
+| `/pvplog log` | Show the debug log (debug mode only) |
+| `/pvplog log clear` | Empty the debug log |
 
 In the window: click an entry for its details, type in Search to filter by
 player, guild, zone, battleground or date, and use Delete entry to remove a
-wrong one.
+wrong one. Drag the title bar to move it and the bottom right corner to resize
+it; both are remembered.
+
+**Options** in the title bar turns each chat line on or off (the login line,
+world PvP entries, battleground entries, debug mode), locks the window, sets
+whether Escape closes it, and changes its scale and background.
 
 ## How it tracks without a combat log
 
