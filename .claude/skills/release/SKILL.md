@@ -8,14 +8,18 @@ Argument: the stage, `alpha`, `beta` or `release`. Ask for it if it is missing. 
 out the version number (below); the user does not keep track of it. A full version given
 instead (`0.2.0-beta.2`) is used as it is.
 
-| Stage | Tag | Cut it when |
-|---|---|---|
-| alpha | `v0.2.0-alpha.N` | A zip is wanted that nobody has played yet |
-| beta | `v0.2.0-beta.N` | The user has played this code and the feature set is done |
-| release | `v0.2.0` | A beta survived real play with nothing new found |
+| Stage | Tag | Cut it when | Goes to |
+|---|---|---|---|
+| alpha | `v0.2.0-alpha.N` | A zip is wanted that nobody has played yet | GitHub pre-release only |
+| beta | `v0.2.0-beta.N` | The user has played this code and the feature set is done | GitHub pre-release, CurseForge beta file |
+| release | `v0.2.0` | A beta survived real play with nothing new found | GitHub release, CurseForge release file |
 
-Alphas and betas are GitHub pre-releases; a release is a full GitHub release. Everyday
-testing needs no tag: `scripts/build.sh` builds and installs into the game.
+An alpha never reaches CurseForge (`.github/workflows/release.yml` says how). The
+CurseForge upload needs the `CF_API_KEY` repository secret and an `X-Curse-Project-ID`
+line in `ForeverPVPLog.toc`; while either is missing the upload is skipped and the GitHub
+release is still made. Before a beta or release, check both (`gh secret list`, the
+`.toc`) and tell the user if the file will not reach CurseForge. Everyday testing needs
+no tag: `scripts/build.sh` builds and installs into the game.
 
 **The rule behind the stages: nothing is called a beta or a release that the user has not
 played.** Agents cannot run the game, so only the user can say a build was played. Never
@@ -70,4 +74,6 @@ Stop and ask when one is not met.
 5. Wait for the run: `gh run list --workflow release.yml --limit 1`, then
    `gh run watch <id> --exit-status`.
 6. Save the published zip: `gh release download v<version> -p '*.zip' -D releases --clobber`
-   (`releases/` is git-ignored). Report the release URL and the local zip path.
+   (`releases/` is git-ignored). Report the release URL and the local zip path. For a
+   beta or release, read the run's log for the CurseForge upload and say whether the file
+   was uploaded or skipped.
