@@ -14,3 +14,9 @@ Versions follow [Semantic Versioning](https://semver.org/).
   off, lock the window, choose whether Escape closes it, and set its scale and
   background.
 - New commands: `/pvplog lock` and `/pvplog reset`.
+- Your pet's killing blow on a player now counts as your killing blow.
+- Debug mode now saves any honor line the addon could not read, and any
+  killing blow in a PvP fight that was unreadable or not yours, to the debug
+  log (`/pvplog log`), to track down kills that were logged as "No kill". It
+  also notes why a fight was saved without damage numbers and what the game's
+  recap of an enemy's death held.

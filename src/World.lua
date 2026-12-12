@@ -14,8 +14,8 @@ local _, ns = ...
 --                meter listing an enemy player. Only opponents with one of
 --                these are kept; a bystander you merely targeted is not.
 --   their death  the honor line ("X dies, honorable kill ..."), your target
---                turning dead, PARTY_KILL for your own killing blow, or the
---                damage meter's death list.
+--                turning dead, PARTY_KILL for your own or your pet's killing
+--                blow, or the damage meter's death list.
 --   your death   PLAYER_DEAD, and the death recap for who did it. When the
 --                recap never reads, the last enemy who had you targeted is
 --                kept as "probably".
@@ -256,6 +256,10 @@ local function Detach(e, now)
 			ns.After(METER_EVERY, Step)
 			return
 		end
+		if not m then
+			ns.Log("note", "meter did not read: " .. tostring(why) .. " after " .. tries .. " tries, sessions "
+				.. tostring(e.base) .. " to " .. tostring(top))
+		end
 		World.Save(e, m)
 	end
 	if not ns.Meter.Available() then
@@ -300,6 +304,9 @@ local function Flush()
 		local e = enc
 		enc = nil
 		e.ended = ns.Now()
+		if e.confirmed then
+			ns.Log("note", "fight saved without the meter: the game was going away")
+		end
 		World.Save(e, nil)
 	end
 end
@@ -587,14 +594,22 @@ function World.Start()
 	ns.On("UNIT_FLAGS", TargetDied, "target")
 
 	-- "X dies, honorable kill Rank: Y (Estimated Honor Points: N)"
-	ns.On("CHAT_MSG_COMBAT_HONOR_GAIN", function(text)
-		text = Plain(text)
-		if type(text) ~= "string" or not InWorld() or duel.active then
+	ns.On("CHAT_MSG_COMBAT_HONOR_GAIN", function(raw)
+		local text = Plain(raw)
+		if type(text) ~= "string" then
+			ns.Log("note", "honor line unreadable: " .. (ns.IsSecret(raw) and "secret" or type(raw)))
+			return
+		end
+		if not InWorld() or duel.active then
 			return
 		end
 		local name = ns.MatchFormat(text, COMBATLOG_HONORGAIN) or ns.MatchFormat(text, COMBATLOG_HONORGAIN_NO_RANK)
 		name = ns.JoinName(name)
 		if not name then
+			-- Kept word for word (debug mode only): a kill line that is not
+			-- understood is a kill that goes unlogged.
+			ns.Log("note", "honor line not understood: [" .. text .. "] formats: ["
+				.. tostring(Plain(COMBATLOG_HONORGAIN)) .. "] [" .. tostring(Plain(COMBATLOG_HONORGAIN_NO_RANK)) .. "]")
 			return
 		end
 		local now = ns.Now()
@@ -609,13 +624,26 @@ function World.Start()
 		end
 	end)
 
-	-- Your own killing blow.
+	-- Your own killing blow, or your pet's: the game names the pet as the
+	-- attacker, and its kill is yours.
 	ns.On("PARTY_KILL", function(attacker, target)
 		attacker, target = Plain(attacker), Plain(target)
-		if not enc or type(attacker) ~= "string" or attacker ~= ns.me.guid or type(target) ~= "string" then
+		if not enc then
+			return
+		end
+		if type(attacker) ~= "string" or type(target) ~= "string" then
+			if enc.confirmed then
+				ns.Log("note", "killing blow unreadable during a PvP fight")
+			end
 			return
 		end
 		local f = enc.foes[guidKey[target] or ""]
+		if attacker ~= ns.me.guid and attacker ~= ns.Call(UnitGUID, "pet") then
+			if f then
+				ns.Log("note", "killing blow on " .. f.name .. " by another: " .. (attacker:match("^%a+") or "?"))
+			end
+			return
+		end
 		if f then
 			AddFoe(enc, { name = f.name }, "killing blow")
 			f.kb = true
