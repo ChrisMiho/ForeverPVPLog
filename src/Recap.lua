@@ -79,6 +79,53 @@ function Recap.Read(diedAt, diedLocal)
 	return out
 end
 
+local function Show(t, k)
+	local ok, v = pcall(function()
+		return t[k]
+	end)
+	if not ok then
+		return "?"
+	elseif ns.IsSecret(v) then
+		return "secret"
+	end
+	return tostring(v)
+end
+
+-- What a recap the damage meter listed holds, as one line for the debug log:
+-- it is not yet known whether this client names the spell of an enemy's death.
+function Recap.Describe(recapID)
+	local api = C_DeathRecap
+	if type(recapID) ~= "number" or recapID <= 0 then
+		return "no recap id (" .. tostring(recapID) .. ")"
+	end
+	if type(api) ~= "table" or type(api.GetRecapEvents) ~= "function" then
+		return "no recap API"
+	end
+	local ok, events = pcall(api.GetRecapEvents, recapID)
+	if not ok or type(events) ~= "table" then
+		return "recap " .. recapID .. " not given"
+	elseif ns.IsSecret(events) then
+		return "recap " .. recapID .. " secret"
+	end
+	local rows = {}
+	for i = 1, 10 do
+		local okRow, event = pcall(function()
+			return events[i]
+		end)
+		if not okRow or event == nil then
+			break
+		end
+		if ns.IsSecret(event) or type(event) ~= "table" then
+			rows[#rows + 1] = "[" .. i .. "] secret"
+		else
+			rows[#rows + 1] = string.format("[%d] %s src=%s spell=%s/%s amount=%s overkill=%s", i,
+				Show(event, "event"), Show(event, "sourceName"), Show(event, "spellId"), Show(event, "spellName"),
+				Show(event, "amount"), Show(event, "overkill"))
+		end
+	end
+	return ("recap " .. recapID .. ": " .. (#rows > 0 and table.concat(rows, "; ") or "empty")):sub(1, 700)
+end
+
 -- Who dealt the killing blow in a recap the damage meter listed (an enemy's
 -- death), or nil.
 function Recap.KillerOf(recapID)

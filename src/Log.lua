@@ -15,7 +15,11 @@ local addonName, ns = ...
 --                         stack, and what this addon did just before.
 --   error                 a Lua error inside this addon, with its stack.
 --   note                  load-time facts: events this client refused, APIs
---                         it does not have.
+--                         it does not have. Also an honor line World.lua
+--                         could not read, word for word, and a killing blow
+--                         in a PvP fight that was unreadable or not yours,
+--                         why a fight was saved without the damage meter,
+--                         and what an enemy's death recap held.
 --
 -- The breadcrumb trail (ns.Trail) is the last few things the addon did:
 -- events it handled and the game calls most likely to be restricted.

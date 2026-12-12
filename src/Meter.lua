@@ -241,6 +241,7 @@ function Meter.Read(base, top)
 					if IsEnemyPlayer(row, group) then
 						local e = Enemy(row)
 						e.died = true
+						ns.Log("note", "enemy death listed: " .. tostring(row.name) .. " | " .. ns.Recap.Describe(row.recap))
 						if ns.IsMe(ns.Recap.KillerOf(row.recap)) then
 							e.kb = true
 						end
