@@ -1,15 +1,20 @@
 name: Release
 
 # Runs when a version tag such as v0.1.0 is pushed. The packager stamps the
-# version into the .toc, builds the zip and attaches it to a GitHub release
-# (a pre-release when the tag has "alpha" or "beta" in its name). The cycle is
-# in the /release skill (.claude/skills/release/SKILL.md).
+# version into the .toc, builds the zip and attaches it to a GitHub release.
 #
-# GitHub only: the addon has no CurseForge project. The packager uploads there
-# only when it is given both a CF_API_KEY and an X-Curse-Project-ID in the
-# .toc; this workflow passes no key. Before adding one, copy the alpha/beta
-# split from SoulDex's release.yml so an unplayed alpha can never reach
-# CurseForge.
+# The tag's name decides where the zip goes (the cycle is in the /release skill,
+# .claude/skills/release/SKILL.md):
+#   v0.1.0-alpha.1  untested: a GitHub pre-release only, never CurseForge
+#   v0.1.0-beta.1   played by the author: GitHub pre-release + CurseForge beta file
+#   v0.1.0          GitHub release + CurseForge release file
+# An alpha stays off CurseForge for two reasons, either one enough: its step is
+# never given the CurseForge key, and "-p 0" unsets the project id. Do not
+# withhold the key with "cond && '' || secret": '' is false, so that always
+# gives the secret (the mistake SoulDex's workflow records).
+# CurseForge needs the CF_API_KEY secret and X-Curse-Project-ID in
+# ForeverPVPLog.toc; without either that upload is skipped and the rest still
+# runs.
 on:
   push:
     tags:
@@ -30,11 +35,24 @@ jobs:
         with:
           fetch-depth: 0 # full history, for the changelog
 
-      # The zip is always ForeverPVPLog-v<version>-forever.zip; scripts/build.sh
-      # uses the same name.
-      - name: Package and publish to GitHub
+      # The zip and its CurseForge display name are always
+      # ForeverPVPLog-v<version>-forever.zip; scripts/build.sh uses the same name.
+      # Exactly one of the next two steps runs.
+      - name: Package an alpha (GitHub pre-release only, no CurseForge)
+        if: contains(github.ref_name, 'alpha')
+        uses: BigWigsMods/packager@v2.6.1
+        with:
+          args: -p 0 -n "{package-name}-{project-version}-forever:{package-name}-{project-version}-forever.zip"
+        env:
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          # No CF_API_KEY here, on purpose: without it the packager cannot upload.
+
+      # The packager marks a tag with "beta" in its name as a beta file on CurseForge.
+      - name: Package a beta or a release (GitHub and CurseForge)
+        if: ${{ !contains(github.ref_name, 'alpha') }}
         uses: BigWigsMods/packager@v2.6.1
         with:
           args: -n "{package-name}-{project-version}-forever:{package-name}-{project-version}-forever.zip"
         env:
           GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
